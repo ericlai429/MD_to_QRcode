@@ -1,0 +1,287 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>通用文件加密QR分享器</title>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcode.js/1.5.3/qrcode.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.js"></script>
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    body { font-family: -apple-system, 'Noto Sans TC', sans-serif; background: #161311; color: #ece5da; padding: 20px; }
+    .container { max-width: 600px; margin: 0 auto; }
+    h1 { font-size: 20px; margin-bottom: 12px; color: #c47b3f; }
+    .tabs { display: flex; gap: 8px; margin-bottom: 12px; }
+    .tab { flex: 1; padding: 8px; background: #3a332c; border: 1px solid #3a332c; border-radius: 4px; color: #9c9186; cursor: pointer; text-align: center; font-weight: 600; }
+    .tab.active { background: #c47b3f; color: #161311; }
+    .section { background: #1d1814; border: 1px solid #3a332c; padding: 14px; border-radius: 6px; margin-bottom: 12px; display: none; }
+    .section.active { display: block; }
+    .section-title { font-size: 13px; color: #c47b3f; margin-bottom: 10px; font-weight: 600; }
+    input, textarea { width: 100%; padding: 8px; background: #2c231b; border: 1px solid #3a332c; border-radius: 4px; color: #e0d8cb; font-size: 12px; margin-bottom: 8px; }
+    button { width: 100%; padding: 8px; background: #c47b3f; border: none; border-radius: 4px; color: #161311; cursor: pointer; font-weight: 600; font-size: 12px; margin-bottom: 8px; }
+    button:hover { background: #d4895c; }
+    button:disabled { opacity: 0.5; cursor: not-allowed; }
+    .info { font-size: 11px; color: #9c9186; padding: 8px; background: #2c231b; border-left: 3px solid #7dd3a8; border-radius: 3px; margin-bottom: 8px; }
+    .qr-container { text-align: center; padding: 12px; background: #2c231b; border-radius: 6px; margin-bottom: 12px; }
+    .qr-title { font-size: 14px; font-weight: 700; color: #e8b978; margin-bottom: 10px; word-break: break-all; }
+    #qrcode { display: inline-block; }
+    #qrCanvas, #scanPreview { width: 100%; max-width: 300px; height: auto; border-radius: 4px; margin-bottom: 8px; }
+    .status { font-size: 10px; color: #7dd3a8; margin-top: 4px; }
+    .error { color: #f2b155; }
+    .hidden { display: none; }
+    .result-box { background: #2c231b; padding: 10px; border-radius: 4px; margin-bottom: 8px; max-height: 200px; overflow-y: auto; font-size: 11px; line-height: 1.5; white-space: pre-wrap; word-wrap: break-word; }
+  </style>
+</head>
+<body>
+
+<div class="container">
+  <h1>📄 文件加密QR分享</h1>
+
+  <div class="tabs">
+    <div class="tab active" onclick="switchTab('gen')">生成 QR</div>
+    <div class="tab" onclick="switchTab('scan')">掃描 QR</div>
+  </div>
+
+  <!-- 生成 QR -->
+  <div class="section active" id="genSection">
+    <div class="section-title">📁 選擇檔案</div>
+    <input type="file" id="fileInput" accept=".md,.txt" />
+    <div class="info" id="fileInfo">選擇 MD 或 TXT 檔案</div>
+
+    <div class="section-title" style="margin-top: 12px;">⚙️ 設定</div>
+    <input type="text" id="titleInput" placeholder="標題（顯示在QR上方）" />
+    <input type="text" id="passwordInput" value="晨星碧波" placeholder="密碼" />
+    <button onclick="generateQR()" id="genBtn" disabled>生成 QR Code</button>
+    <div class="status" id="genStatus"></div>
+
+    <div class="section hidden" id="resultSection">
+      <div class="qr-container">
+        <div class="qr-title" id="displayTitle"></div>
+        <div id="qrcode"></div>
+      </div>
+      <button onclick="copyPwd()">複製密碼</button>
+      <button onclick="downloadQR()" style="background: #7dd3a8;">下載 QR 圖片</button>
+    </div>
+  </div>
+
+  <!-- 掃描 QR -->
+  <div class="section" id="scanSection">
+    <div class="section-title">📸 上傳 QR 圖片</div>
+    <input type="file" id="qrImageInput" accept="image/*" />
+    <button onclick="scanQRImage()">掃描 QR Code</button>
+    <div class="status" id="scanStatus"></div>
+
+    <div class="hidden" id="scanResultBox">
+      <div class="section-title" style="margin-top: 12px;">輸入密碼解密</div>
+      <input type="password" id="scanPassword" placeholder="輸入密碼..." />
+      <button onclick="decryptScanned()">解密</button>
+      
+      <div class="hidden" id="decryptResult">
+        <div class="section-title" style="margin-top: 12px;">📄 解密內容</div>
+        <div class="result-box" id="contentBox"></div>
+        <button onclick="downloadDecrypted()" style="background: #7dd3a8;">下載內容</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+let fileData = '';
+let currentPwd = '晨星碧波';
+let currentTitle = '';
+let scannedEncData = '';
+
+function switchTab(tab) {
+  document.querySelectorAll('.section').forEach(s => s.classList.remove('active'));
+  document.querySelectorAll('.tab').forEach(t => t.classList.remove('active'));
+  
+  if (tab === 'gen') {
+    document.getElementById('genSection').classList.add('active');
+    document.querySelectorAll('.tab')[0].classList.add('active');
+  } else {
+    document.getElementById('scanSection').classList.add('active');
+    document.querySelectorAll('.tab')[1].classList.add('active');
+  }
+}
+
+document.getElementById('fileInput').addEventListener('change', (e) => {
+  const file = e.target.files[0];
+  if (!file) return;
+  
+  const ext = file.name.split('.').pop().toLowerCase();
+  if (ext !== 'md' && ext !== 'txt') {
+    alert('只支援 .md 或 .txt');
+    document.getElementById('fileInput').value = '';
+    return;
+  }
+  
+  const reader = new FileReader();
+  reader.onload = (evt) => {
+    fileData = evt.target.result;
+    document.getElementById('fileInfo').textContent = '✅ ' + file.name;
+    document.getElementById('genBtn').disabled = false;
+  };
+  reader.onerror = () => {
+    alert('讀取失敗');
+    document.getElementById('fileInput').value = '';
+  };
+  reader.readAsText(file);
+});
+
+function encrypt(text, pwd) {
+  let enc = '';
+  for (let i = 0; i < text.length; i++) {
+    enc += String.fromCharCode(text.charCodeAt(i) ^ pwd.charCodeAt(i % pwd.length));
+  }
+  return btoa(enc);
+}
+
+function decrypt(enc, pwd) {
+  try {
+    const t = atob(enc);
+    let d = '';
+    for (let i = 0; i < t.length; i++) {
+      d += String.fromCharCode(t.charCodeAt(i) ^ pwd.charCodeAt(i % pwd.length));
+    }
+    return d;
+  } catch (e) {
+    return null;
+  }
+}
+
+function generateQR() {
+  const title = document.getElementById('titleInput').value || '(無標題)';
+  const pwd = document.getElementById('passwordInput').value;
+  const statusEl = document.getElementById('genStatus');
+  
+  if (!fileData) {
+    statusEl.innerHTML = '❌ 選擇檔案';
+    statusEl.classList.add('error');
+    return;
+  }
+  
+  if (!pwd) {
+    statusEl.innerHTML = '❌ 輸入密碼';
+    statusEl.classList.add('error');
+    return;
+  }
+  
+  statusEl.innerHTML = '⏳ 生成中...';
+  statusEl.classList.remove('error');
+  currentPwd = pwd;
+  currentTitle = title;
+  
+  try {
+    const enc = encrypt(fileData, pwd);
+    
+    const html = `<!DOCTYPE html>
+<html lang="zh-TW"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0"><title>檔案</title><style>body{font-family:-apple-system,'Noto Sans TC';background:#161311;color:#ece5da;padding:20px}input{width:100%;padding:8px;background:#2c231b;border:1px solid #3a332c;border-radius:4px;color:#e0d8cb;margin-bottom:8px}button{width:100%;padding:8px;background:#c47b3f;border:0;border-radius:4px;color:#161311;cursor:pointer;font-weight:600;font-size:12px}.box{background:#1d1814;border:1px solid #3a332c;padding:12px;border-radius:6px;margin-bottom:12px}h1{color:#c47b3f;margin-bottom:12px}.content{background:#2c231b;padding:10px;border-radius:4px;white-space:pre-wrap;word-wrap:break-word;max-height:70vh;overflow-y:auto;font-size:12px;line-height:1.6;margin-top:12px}</style></head><body><div style="max-width:600px;margin:0 auto"><h1>${title}</h1><div class="box"><input type="password" id="p" placeholder="密碼" autofocus><button onclick="go()">解密</button><div id="r"></div></div></div><script>function go(){const p=document.getElementById('p').value;const t=atob('${enc}');let d='';for(let i=0;i<t.length;i++)d+=String.fromCharCode(t.charCodeAt(i)^p.charCodeAt(i%p.length));if(d){document.getElementById('r').innerHTML='<div class="content">'+d.replace(/</g,'&lt;').replace(/>/g,'&gt;')+'</div>';document.getElementById('p').style.display='none';document.querySelector('button').textContent='✅ 解密'}else alert('密碼錯誤')}document.getElementById('p').onkeypress=(e)=>{if(e.key==='Enter')go()}<\/script></body></html>`;
+    
+    const qrUrl = 'data:text/html;base64,' + btoa(html);
+    document.getElementById('qrcode').innerHTML = '';
+    
+    setTimeout(() => {
+      try {
+        new QRCode(document.getElementById('qrcode'), {
+          text: qrUrl,
+          width: 200,
+          height: 200,
+          colorDark: '#161311',
+          colorLight: '#ece5da'
+        });
+        document.getElementById('displayTitle').textContent = title;
+        document.getElementById('resultSection').classList.remove('hidden');
+        statusEl.innerHTML = '✅ 完成';
+        statusEl.classList.remove('error');
+      } catch (e) {
+        statusEl.innerHTML = '❌ QR 生成失敗';
+        statusEl.classList.add('error');
+      }
+    }, 50);
+  } catch (e) {
+    statusEl.innerHTML = '❌ 失敗';
+    statusEl.classList.add('error');
+  }
+}
+
+function scanQRImage() {
+  const file = document.getElementById('qrImageInput').files[0];
+  if (!file) return alert('選擇 QR 圖片');
+  
+  const reader = new FileReader();
+  reader.onload = (e) => {
+    const img = new Image();
+    img.onload = () => {
+      const canvas = document.createElement('canvas');
+      canvas.width = img.width;
+      canvas.height = img.height;
+      const ctx = canvas.getContext('2d');
+      ctx.drawImage(img, 0, 0);
+      
+      const imgData = ctx.getImageData(0, 0, canvas.width, canvas.height);
+      const code = jsQR(imgData.data, imgData.width, imgData.height);
+      
+      if (code && code.data) {
+        const data = code.data;
+        if (data.startsWith('data:text/html;base64,')) {
+          const html = atob(data.slice(22));
+          const match = html.match(/atob\('([^']+)'\)/);
+          if (match) {
+            scannedEncData = match[1];
+            document.getElementById('scanResultBox').classList.remove('hidden');
+            document.getElementById('scanStatus').innerHTML = '✅ QR Code 已掃描';
+            document.getElementById('scanStatus').classList.remove('error');
+            return;
+          }
+        }
+        alert('❌ 無法識別此 QR Code');
+      } else {
+        alert('❌ 掃描失敗，請確保圖片清晰');
+      }
+    };
+    img.src = e.target.result;
+  };
+  reader.readAsDataURL(file);
+}
+
+function decryptScanned() {
+  const pwd = document.getElementById('scanPassword').value;
+  if (!pwd) return alert('輸入密碼');
+  
+  const content = decrypt(scannedEncData, pwd);
+  if (!content) {
+    alert('❌ 密碼錯誤');
+    return;
+  }
+  
+  document.getElementById('contentBox').textContent = content;
+  document.getElementById('decryptResult').classList.remove('hidden');
+}
+
+function copyPwd() {
+  navigator.clipboard.writeText(currentPwd).then(() => {
+    alert('✅ 密碼已複製');
+  });
+}
+
+function downloadQR() {
+  const c = document.querySelector('#qrcode canvas');
+  if (!c) return alert('QR Code 未生成');
+  const a = document.createElement('a');
+  a.href = c.toDataURL('image/png');
+  a.download = (currentTitle || '檔案') + '_QR.png';
+  a.click();
+}
+
+function downloadDecrypted() {
+  const content = document.getElementById('contentBox').textContent;
+  const blob = new Blob([content], { type: 'text/plain' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = '解密內容.txt';
+  a.click();
+}
+</script>
+
+</body>
+</html>
